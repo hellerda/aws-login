@@ -188,11 +188,43 @@ $ source <(aws-login dumpcreds --start-url "https://d-987654321d.awsapps.com/sta
 
 Any of the above operations can be run substituting the ```getcallerid``` command.  This does an STS GetCallerIdentity() query using the acquired identity.  This is good for testing the identity before you use it.
 
-Note this displays the identity you *would* acquire by consuming the credentials, *not* the identity you have currently.  The exception would be calling ```aws-login getcallerid``` with no additional options, which reports your current identity.
+Note this displays the identity you *would* acquire by consuming the credentials, *not* the identity you have currently.  The exception is calling ```aws-login getcallerid``` with no options, which reports your currently acquired identity.
+
+The output is similar to the AWS CLI command, `aws sts get-caller-identity`, plus we display your currently selected profile and region.  There is also a "relevance" indicator (YES/NO) showing whether your currently selected profile is relevant to your acquired identity.
+
+For example, when you have a profile set via your AWS_PROFILE environment variable, and no other credentials set, the relevance indicator shows "YES":
+
+```
+$ aws-login getcallerid
+Your currently selected profile and region is "my-account1-ReadOnlyAccess" (YES) in "us-east-1" (YES)
+{
+    "UserId": "AROAXXXXXXXXXXXXXXXXX:user@example.com",
+    "Account": "111111111111",
+    "Arn": "arn:aws:sts::111111111111:assumed-role/ReadOnlyAccess/user@example.com"
+}
+```
+
+But if you also have AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN set, the relevance indicator shows "NO", as these values override your currently set profile:
+
+```
+$ env | grep AWS_
+AWS_PROFILE=my-account1-ReadOnlyAccess
+AWS_ACCESS_KEY_ID=ASIAIOSFODNN7EXAMPLE
+AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+AWS_SESSION_TOKEN=FwoGZXIvYXdzEJH//////////wEaDGNTZDAbqtXCPbp2f...
+
+$ aws-login getcallerid
+Your currently selected profile and region is "my-account1-ReadOnlyAccess" (NO) in "us-east-1" (YES)
+{
+    "UserId": "AROAXXXXXXXXXXXXXXXXX:user@example.com",
+    "Account": "222222222222",
+    "Arn": "arn:aws:sts::222222222222:assumed-role/AdministratorAccess/user@example.com"
+}
+```
 
 ### Assuming an identity interactively
 
-Here is an example of how to assume a new identity using ```dumpcreds``` and check your acquired identity with ```getcallerid```.  Starting with no credentials:
+To assume a new identity you can "source" the output of ```aws-login dumpcreds```.  Here's an example.  Starting with no credentials:
 ```
 $ aws-login getcallerid
 Cannot find not find any session credentials, unable to continue.

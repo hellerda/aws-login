@@ -766,6 +766,76 @@ def parse_arn(arn):
     }
 
 
+def determine_profile_relevance(session):
+    """
+    Determine profile relevance using boto3's credentials.method attribute.
+    Returns: relevance status as a string
+    """
+    credentials = session.get_credentials()
+
+    # credentials has a 'method' attribute that shows where they came from
+    # Known attribute values:
+    #   'env' - from environment variables (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN)
+    #   'shared-credentials-file' - from ~/.aws/credentials
+    #   'config-file' - from ~/.aws/config
+    #   'assume-role' - from STS AssumeRole operation
+    #   'assume-role-with-web-identity' - from STS AssumeRoleWithWebIdentity
+    #   'sso' - from AWS SSO/IAM Identity Center
+    #   'iam-role' - from EC2 instance metadata (IAM role attached to instance)
+    #   'container-role' - from ECS container credentials
+    #   'custom' - from custom credential provider
+    #   'explicit' - explicitly passed to Session constructor (via "access_key", "secret_key", and "token" params)
+    #   'sts-assume-role' - legacy name for assume-role in some versions
+
+    if hasattr(credentials, 'method'):
+        cred_method = credentials.method
+        logging.info(f"Credential method: {cred_method}")
+
+        if cred_method == 'env':
+            return "NO"
+        elif cred_method in ['shared-credentials-file', 'config-file']:
+            return "YES"
+        elif cred_method in ['assume-role', 'assume-role-with-web-identity', 'sts-assume-role']:
+            return "NO"
+        elif cred_method == 'sso':
+            return "YES"  # SSO credentials are tied to the profile configuration
+        elif cred_method in ['iam-role', 'container-role']:
+            return "NO"  # Instance/container role overrides profile
+        elif cred_method == 'explicit':
+            return "NO"  # Explicitly passed credentials override profile
+        else:
+            # Unknown method, be conservative
+            return "MAYBE"
+
+    # No method attribute (shouldn't happen with modern boto3)
+    return "MAYBE"
+
+
+def determine_region_relevance(session, options):
+    """
+    Determine region relevance using AWS CLI's approach.
+    Returns: relevance status as a string
+    """
+
+    # Case 1: Explicit --region option (highest priority)
+    if options.region:
+        return "YES"
+
+    # Case 2: Environment variable (AWS_REGION takes precedence over AWS_DEFAULT_REGION)
+    if os.environ.get('AWS_REGION') or os.environ.get('AWS_DEFAULT_REGION'):
+        return "YES"
+
+    # Case 3: Check if region exists in session
+    if session.region_name:
+        # If we got here, it must be from config file
+        # (since we already ruled out env vars and explicit option)
+        # boto3 has already resolved the region from ~/.aws/config
+        return "YES"
+
+    # Case 4: No region set
+    return "NO"
+
+
 # --------------------------------------------------------------------------------------------------
 # Build AWS context including boto3 session...
 # --------------------------------------------------------------------------------------------------
@@ -1028,13 +1098,6 @@ def run():
                            role_credentials['sessionToken']
                            ) as ctx:
 
-        # We should have credentials by this point, if not:
-        if operation in ('console', 'dumpcreds', 'getcallerid', 'runas'):
-            credentials = ctx.session.get_credentials()
-            if not hasattr(credentials, 'access_key'):
-                raise SystemExit(
-                    'Cannot find not find any session credentials, unable to continue.')
-
         # If the user opts for get-session-token, do that next
         if (options.get_session_token == True):
             get_session_token(ctx)
@@ -1103,6 +1166,14 @@ def run():
 
 
         elif operation == 'getcallerid':
+
+            # Determine profile and region relevance
+            profile_relevant = determine_profile_relevance(ctx.session)
+            region_relevant = determine_region_relevance(ctx.session, options)
+
+            print('Your currently selected profile and region is "%s" (%s) in "%s" (%s)' % (
+                ctx.session.profile_name, profile_relevant,
+                ctx.session.region_name, region_relevant))
 
             # Using whatever creds are in ctx.session, display the caller identity.
             sts_client = ctx.session.client('sts')
